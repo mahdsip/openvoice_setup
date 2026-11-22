@@ -33,6 +33,7 @@ browser -> Open WebUI (:3000) -> familIA proxy (no OVOS: no skills, no Home Assi
 | familIA persona | `ovos/config/ovos_persona/familIA.json` | OpenAI solver pointed at the local proxy |
 | Skill settings | `ovos/config/skills/*/settings.json`, `ovos/config/apps/*` | Home Assistant URL/token, Plex URL/token, alerts, disabled Wolfram |
 | Plex skill | `skills/ovos-skill-plex/` | own skill (`ovos-skill-plex.mahdsip`), Spanish locale |
+| Q104 skill | `skills/ovos-skill-q104/` | own OCP skill (`ovos-skill-q104.mahdsip`): Q104 Kansas City radio from the household's Tvheadend (channel 301, which needs the tv VPN) |
 | OCP Spanish intents | `patches/ovos-ocp-pipeline-plugin-1.1.18-es-play-intent.diff` | adds "pon/ponme música de ...", "quiero escuchar ...", playlists |
 | HiveMind core | `hivemind/config/server.json`, `systemd/system/hivemind-core.service` | websocket on the LAN IP, agent on the local messagebus |
 | HiveMind webchat | `hivemind/webchat/` + `patches/hivemind-*.diff` | see below |

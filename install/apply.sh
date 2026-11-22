@@ -22,7 +22,7 @@ HOME_DIR="/home/${OVOS_USER}"
 OVOS_UID="$(id -u)"; OVOS_GID="$(id -g)"
 UV="${HOME_DIR}/.local/bin/uv"
 BIND_IP="${BIND_IP:-127.0.0.1}"
-SUBST_VARS='${HA_TOKEN} ${HA_URL} ${PLEX_TOKEN} ${PLEX_URL} ${FAMILIA_PROXY_API_KEY} ${OPENWEBUI_SECRET_KEY}'
+SUBST_VARS='${HA_TOKEN} ${HA_URL} ${PLEX_TOKEN} ${PLEX_URL} ${FAMILIA_PROXY_API_KEY} ${OPENWEBUI_SECRET_KEY} ${Q104_STREAM_URL}'
 # __TOKENS__ in the repo files: host-specific values kept out of the public repo
 tokens() { sed -e "s/__OVOS_USER__/${OVOS_USER}/g" -e "s/__OVOS_UID__/${OVOS_UID}/g" \
                -e "s/__OVOS_GID__/${OVOS_GID}/g" -e "s/__BIND_IP__/${BIND_IP}/g"; }
@@ -85,10 +85,13 @@ do_systemd() {
 
 do_ovos() {
   need_secret HA_TOKEN; need_secret HA_URL; need_secret PLEX_TOKEN; need_secret PLEX_URL; need_secret FAMILIA_PROXY_API_KEY
+  need_secret Q104_STREAM_URL
   local V="${HOME_DIR}/.venvs/ovos"
   [ -x "$V/bin/python" ] || { echo "no OVOS venv: run ovos-installer first"; exit 1; }
   log "OVOS: plex skill"
   "$UV" pip install --python "$V/bin/python" "$REPO/skills/ovos-skill-plex"
+  log "OVOS: Q104 radio skill (Tvheadend channel 301)"
+  "$UV" pip install --python "$V/bin/python" "$REPO/skills/ovos-skill-q104"
   log "OVOS: Spanish OCP play.intent (more 'pon/ponme ...' phrases)"
   local SP; SP="$(site "$V")"
   local OCPV; OCPV="$("$V/bin/python" -c 'import importlib.metadata as m;print(m.version("ovos-ocp-pipeline-plugin"))')"
