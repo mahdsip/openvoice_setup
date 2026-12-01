@@ -25,6 +25,67 @@ browser -> HiveMind webchat (:9090) -> HiveMind core (:5678) -> OVOS messagebus 
 browser -> Open WebUI (:3000) -> familIA proxy (no OVOS: no skills, no Home Assistant control)
 ```
 
+### Full picture: this Pi, the home LAN and the familIA cloud
+
+How this Pi fits with [home-mcp](https://github.com/mahdsip/home-mcp) on the
+home LAN and with the [familIA](https://github.com/mahdsip/familIA) backend in
+AWS. The AWS side is documented in detail in the familIA repository.
+
+```mermaid
+flowchart TD
+    subgraph Local["Your machine"]
+      Disk[Local document folders<br/>+ WhatsApp chats as Markdown]
+    end
+
+    subgraph Pi["Raspberry Pi (OVOS)"]
+      OV[OpenVoice server] -->|OpenAI API, localhost| PX[OpenAI-compat proxy<br/>+ MCP client]
+    end
+
+    subgraph Home["Home LAN"]
+      MCP[home-mcp<br/>MCP Pi]
+      MCP -->|HTTP, outbound only| PROM[Prometheus]
+      MCP -->|allowlisted lights/plugs| HA[Home Assistant]
+      MCP -->|read-only| PLEX[Plex · PhotoPrism]
+      MCP -->|CalDAV / CardDAV| NC[Nextcloud]
+    end
+
+    OMIDEV[Omi wearable + app]
+
+    subgraph AWSOMI["AWS — Omi bucket region (omi-server)"]
+      OB[(S3 Omi webhooks<br/>events/memory · events/day_summary)]
+      OB -->|ObjectCreated| CV[Omi converter Lambda]
+    end
+
+    subgraph AWS["AWS — eu-central-1"]
+      API[API Gateway HTTP API<br/>IAM auth] --> ORCH[Orchestrator Lambda]
+      ORCH -->|intent + answer + live tools<br/>Converse| GEN[(Claude Haiku 4.5<br/>generation)]
+      ORCH -->|personal? RAG first<br/>lambda:InvokeFunction| QL[Retriever Lambda]
+      QL -->|Retrieve chunks only| KB[Bedrock Knowledge Base]
+      S3[(S3 documents<br/>KMS-encrypted)]
+      S3O[(S3 Omi documents<br/>Markdown, KMS-encrypted)]
+      KB -->|data source 1: documents| S3
+      KB -->|data source 2: Omi| S3O
+      KB -->|embed chunks + questions| EMB[(Titan Text v2<br/>embeddings)]
+      KB -->|parse tables, layout,<br/>scanned PDFs| PARSE[(Claude Haiku 4.5<br/>FM parsing)]
+      KB -->|write / search vectors| V[(S3 Vectors)]
+      KB -->|extracted images<br/>multimodal| SUP[(S3 supplemental)]
+      S3 -->|ObjectCreated/Removed| AS[Auto-sync Lambda]
+      S3O -->|ObjectCreated/Removed *.md| AS
+      SCH[EventBridge weekly<br/>one per data source] --> AS
+      AS -->|StartIngestionJob<br/>per data source| KB
+      KMS[(KMS CMK)] -. encrypts .- S3
+      KMS -. encrypts .- S3O
+      KMS -. encrypts .- V
+      KMS -. encrypts .- SUP
+    end
+
+    Disk -->|weekly sync_docs.sh<br/>+ metadata sidecars| S3
+    PX -->|POST /ask, SigV4| API
+    PX -->|SSH, stdio MCP<br/>forced command| MCP
+    OMIDEV -->|webhooks| OB
+    CV -->|Markdown + .metadata.json| S3O
+```
+
 ## What is customised
 
 | Area | Files | Why |
