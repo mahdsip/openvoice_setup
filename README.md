@@ -137,6 +137,9 @@ Upstream `hivemind-webchat` 0.2.2 loads its JS from `jarbashivemind.github.io` a
    - optional home-mcp tools: set `MCP_SERVER_COMMAND` and authorise the proxy key on the MCP host
      (home-mcp `deploy/authorize_proxy_key.sh`);
    - Open WebUI: open `http://<BIND_IP>:3000`, create the admin account first, then disable sign-ups.
+   - optional remote access to Open WebUI, inside a Tailscale tailnet only (no Funnel): install
+     Tailscale from `pkgs.tailscale.com/stable/debian/trixie`, `sudo tailscale up --hostname=<name>` and
+     `sudo tailscale serve --bg http://<BIND_IP>:3000`; it is then served at `https://<name>.<tailnet>.ts.net`.
 6. `sudo reboot` (fstab/sysctl/udev changes) and check: `systemctl --failed`, say "qué hora es".
 
 ## Keeping this repo up to date
