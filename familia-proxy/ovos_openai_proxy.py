@@ -73,6 +73,8 @@ PROXY_PORT = int(os.environ.get("PROXY_PORT", "8080"))
 MODEL_NAME = os.environ.get("MODEL_NAME", "familia")
 UPSTREAM_TIMEOUT = int(os.environ.get("UPSTREAM_TIMEOUT", "60"))
 MCP_SERVER_COMMAND = os.environ.get("MCP_SERVER_COMMAND", "").strip()
+# Largest tool result passed to familIA (characters); day_overview needs room.
+MCP_MAX_RESULT_CHARS = int(os.environ.get("MCP_MAX_RESULT_CHARS", "12000"))
 MAX_TOOL_ROUNDS = int(os.environ.get("MAX_TOOL_ROUNDS", "3"))
 MAX_CALLS_PER_ROUND = 5
 FALLBACK_ANSWER = "No he podido obtener una respuesta."
@@ -111,7 +113,7 @@ def _get_bridge():
     if _bridge is None and MCP_SERVER_COMMAND:
         from familia_mcp_bridge import McpBridge
 
-        _bridge = McpBridge(MCP_SERVER_COMMAND)
+        _bridge = McpBridge(MCP_SERVER_COMMAND, max_result_chars=MCP_MAX_RESULT_CHARS)
     return _bridge
 
 
