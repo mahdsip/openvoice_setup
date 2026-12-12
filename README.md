@@ -86,6 +86,25 @@ flowchart TD
     CV -->|Markdown + .metadata.json| S3O
 ```
 
+## tiki: talk to the assistant from a terminal
+`tiki/` is a small command-line client that sends what you type to OVOS through HiveMind, exactly as a voice
+satellite would, and prints what OVOS says back: OVOS skills first, then the familIA persona (documents,
+conversations and home MCP tools). Built like `myagent` in the `llm` repo: shell entry point, a `tiki_cli`
+package, a local `.venv`, private settings outside git (`~/.config/tiki/credentials.env`, 600).
+
+```bash
+cd tiki
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # pinned like requirements/hivemind.txt
+ln -sfn "$PWD/tiki" ~/.local/bin/tiki
+# on the OVOS Pi, as the HiveMind user: create a client and note its access key and password
+~/.venvs/hivemind/bin/hivemind-core add-client --name tiki-<host>
+tiki setup      # host, port, access key and password (hidden)
+tiki doctor     # config, permissions, network, handshake
+tiki            # interactive; or: tiki "¿qué tengo mañana?"
+```
+HiveMind listens on the LAN only (`BIND_IP`), so tiki works from home; outside, publish port 5678 inside a
+VPN first. Tests: `.venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest tiki/tests`.
+
 ## What is customised
 
 | Area | Files | Why |

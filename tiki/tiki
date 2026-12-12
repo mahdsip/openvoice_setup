@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# tiki — talk to the home OpenVoiceOS assistant from a terminal (through HiveMind).
+#
+# Uso:
+#   tiki                         # conversación interactiva
+#   tiki "¿qué hice ayer?"       # una pregunta y sale
+#   tiki setup                   # guarda servidor, clave y contraseña de HiveMind
+#   tiki doctor                  # comprueba configuración, red y conexión
+set -euo pipefail
+
+# readlink -f: funciona también a través de un enlace (p. ej. ~/.local/bin/tiki)
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+
+# ---- Activar virtualenv si existe ---------------------------------
+if [ -f "$SCRIPT_DIR/.venv/bin/activate" ]; then
+    # shellcheck source=/dev/null
+    source "$SCRIPT_DIR/.venv/bin/activate"
+fi
+
+# ---- Añadir la raíz del proyecto al PYTHONPATH --------------------
+export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
+
+PYTHON="$(command -v python3 || command -v python)"
+exec "$PYTHON" -m tiki_cli.main "$@"
