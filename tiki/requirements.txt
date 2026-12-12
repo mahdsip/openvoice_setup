@@ -1,4 +1,2 @@
-# tiki — same versions as HiveMind on the OVOS Pi (requirements/hivemind.txt).
--c ../requirements/hivemind.txt
-hivemind_bus_client==0.4.4
+# tiki — only rich on top of the standard library.
 rich==13.9.4

@@ -1,9 +1,10 @@
-"""tiki without a network: fake HiveMind node, temporary config folder."""
+"""tiki without a network: fake Open WebUI responses, temporary config folder."""
+import io
+import json
 import os
 import stat
 import sys
-import threading
-import types
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -13,94 +14,66 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tiki_cli import client, config  # noqa: E402
 
-SETTINGS = config.Settings(host="openvoice.local", port=5678, key="k", password="p")
+SETTINGS = config.Settings(url="https://webui.example", api_key="sk-test")
 
 
-class Msg:
-    def __init__(self, data=None):
-        self.data = data or {}
+class FakeOpener:
+    """Records requests and replies with scripted (status, body) pairs."""
+
+    def __init__(self, *replies):
+        self.replies, self.requests = list(replies), []
+
+    def __call__(self, req, timeout):
+        self.requests.append((req, json.loads(req.data) if req.data else None, timeout))
+        status, body = self.replies.pop(0)
+        if isinstance(body, Exception):
+            raise body
+        if status >= 400:
+            raise urllib.error.HTTPError(req.full_url, status, "err", {}, io.BytesIO(json.dumps(body).encode()))
+        return io.BytesIO(json.dumps(body).encode())
 
 
-class FakeNode:
-    """Replies to each utterance with a script of (msg_type, data) events."""
-
-    def __init__(self, script=(), hang=False, fail=None, **kwargs):
-        self.kwargs, self.script, self.hang, self.fail = kwargs, list(script), hang, fail
-        self.handlers, self.sent, self.closed = {}, [], False
-
-    def on_mycroft(self, msg_type, func):
-        self.handlers[msg_type] = func
-
-    def connect(self, site_id=None):
-        self.site_id = site_id
-        if self.fail:
-            raise self.fail
-        if self.hang:
-            threading.Event().wait(60)
-
-    def emit_mycroft(self, message):
-        self.sent.append(message)
-
-        def play():
-            for msg_type, data in self.script:
-                self.handlers[msg_type](Msg(data))
-
-        threading.Thread(target=play, daemon=True).start()
-
-    def close(self):
-        self.closed = True
+def completion(text):
+    return {"choices": [{"message": {"role": "assistant", "content": text}}]}
 
 
-def session_with(**node_kw):
-    nodes = []
-
-    def factory(**kwargs):
-        nodes.append(FakeNode(**node_kw, **kwargs))
-        return nodes[-1]
-
-    s = client.Session(SETTINGS, factory=factory)
-    s.connect(timeout=1)
-    return s, nodes[0]
-
-
-@pytest.fixture(autouse=True)
-def fake_ovos_message(monkeypatch):
-    mod = types.ModuleType("ovos_bus_client.message")
-
-    class Message:
-        def __init__(self, msg_type, data=None, context=None):
-            self.msg_type, self.data, self.context = msg_type, data, context
-
-    mod.Message = Message
-    monkeypatch.setitem(sys.modules, "ovos_bus_client", types.ModuleType("ovos_bus_client"))
-    monkeypatch.setitem(sys.modules, "ovos_bus_client.message", mod)
+def test_ask_sends_model_history_and_key():
+    opener = FakeOpener((200, completion("Mañana tienes dentista.")), (200, completion("El martes, nada.")))
+    s = client.Session(SETTINGS, opener=opener)
+    assert s.ask("¿qué tengo mañana?") == "Mañana tienes dentista."
+    assert s.ask("¿y el martes?") == "El martes, nada."
+    req, body, _ = opener.requests[1]
+    assert req.full_url == "https://webui.example/api/chat/completions" and req.get_method() == "POST"
+    assert req.get_header("Authorization") == "Bearer sk-test"
+    assert body["model"] == "familia" and body["stream"] is False
+    assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
 
 
-def test_answers_until_handled():
-    s, node = session_with(script=[("speak", {"utterance": "Hola."}), ("speak", {"utterance": "Mañana dentista."}),
-                                   ("ovos.utterance.handled", {})])
-    assert list(s.ask("¿qué tengo mañana?", quiet=5)) == ["Hola.", "Mañana dentista."]
-    sent = node.sent[0]
-    assert sent.msg_type == "recognizer_loop:utterance" and sent.data["utterances"] == ["¿qué tengo mañana?"]
-    assert node.kwargs["host"] == "ws://openvoice.local" and node.kwargs["useragent"] == "tiki"
-    assert node.site_id == "tiki"
+def test_history_is_bounded():
+    opener = FakeOpener(*[(200, completion(f"r{i}")) for i in range(12)])
+    s = client.Session(SETTINGS, opener=opener)
+    for i in range(12):
+        s.ask(f"q{i}")
+    assert len(opener.requests[-1][1]["messages"]) == client.MAX_HISTORY + 1
 
 
-def test_quiet_period_ends_without_handled_and_no_match():
-    s, _ = session_with(script=[("speak", {"utterance": "Vale."})])
-    assert list(s.ask("x", quiet=0.2)) == ["Vale."]
-    s2, _ = session_with(script=[("complete_intent_failure", {})])
-    assert list(s2.ask("x")) == ["(OVOS no ha sabido responder a eso)"]
+def test_errors_are_explained():
+    with pytest.raises(client.TikiError, match="API key"):
+        client.Session(SETTINGS, opener=FakeOpener((401, {"detail": "no"}))).ask("x")
+    with pytest.raises(client.TikiError, match="HTTP 500: boom"):
+        client.Session(SETTINGS, opener=FakeOpener((500, {"detail": "boom"}))).ask("x")
+    with pytest.raises(client.TikiError, match="Tailscale"):
+        client.Session(SETTINGS, opener=FakeOpener((0, urllib.error.URLError("unreachable")))).ask("x")
+    with pytest.raises(client.TikiError, match="empty"):
+        client.Session(SETTINGS, opener=FakeOpener((200, completion("  ")))).ask("x")
+    with pytest.raises(client.TikiError, match="does not understand"):
+        client.Session(SETTINGS, opener=FakeOpener((200, {"oops": 1}))).ask("x")
 
 
-def test_timeouts_and_connection_errors():
-    s, _ = session_with(script=[])
-    with pytest.raises(client.TikiError, match="No answer"):
-        list(s.ask("x", first_timeout=0.2))
-    with pytest.raises(client.TikiError, match="wrong key"):
-        session_with(hang=True)
-    with pytest.raises(client.TikiError, match="Cannot connect"):
-        session_with(fail=ConnectionRefusedError("refused"))
+def test_models():
+    opener = FakeOpener((200, {"data": [{"id": "familia"}, {"id": "otro"}]}))
+    assert client.Session(SETTINGS, opener=opener).models() == ["familia", "otro"]
+    assert opener.requests[0][0].full_url == "https://webui.example/api/models"
 
 
 def test_config_roundtrip_permissions_and_git_guard(tmp_path, monkeypatch):
@@ -117,3 +90,5 @@ def test_config_roundtrip_permissions_and_git_guard(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "_inside_git", lambda p: True)
     with pytest.raises(config.ConfigError, match="git repository"):
         config.load()
+    with pytest.raises(config.ConfigError, match="https://"):
+        config.Settings(url="webui.example", api_key="k")

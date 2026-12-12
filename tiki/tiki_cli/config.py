@@ -1,4 +1,4 @@
-"""Private configuration of tiki: where HiveMind is and its client credentials.
+"""Private configuration of tiki: Open WebUI address, API key and model.
 
 Lives in a Private_Config_Dir outside any git repository (default
 ~/.config/tiki, or $TIKI_CONFIG_DIR): directory 700, credentials.env 600.
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CREDENTIALS_FILE = "credentials.env"
-DEFAULT_PORT = 5678
+DEFAULT_MODEL = "familia"
 
 
 class ConfigError(Exception):
@@ -52,15 +52,13 @@ def load_env(path: Path) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Settings:
-    host: str
-    port: int
-    key: str
-    password: str
-    site_id: str = "tiki"
+    url: str          # Open WebUI base URL, e.g. https://<host>
+    api_key: str
+    model: str = DEFAULT_MODEL
 
-    @property
-    def url(self) -> str:
-        return self.host if self.host.startswith(("ws://", "wss://")) else f"ws://{self.host}"
+    def __post_init__(self):
+        if not self.url.startswith(("https://", "http://")):
+            raise ConfigError("The Open WebUI address must start with https:// (or http:// on the LAN).")
 
 
 def load() -> Settings:
@@ -70,15 +68,11 @@ def load() -> Settings:
         raise ConfigError(f"No configuration in {path}: run 'tiki setup'.")
     check_location(d)
     env = load_env(path)
-    missing = [k for k in ("TIKI_HOST", "TIKI_KEY", "TIKI_PASSWORD") if not env.get(k)]
+    missing = [k for k in ("TIKI_URL", "TIKI_API_KEY") if not env.get(k)]
     if missing:
         raise ConfigError(f"{path} lacks {', '.join(missing)}: run 'tiki setup'.")
-    try:
-        port = int(env.get("TIKI_PORT") or DEFAULT_PORT)
-    except ValueError as exc:
-        raise ConfigError("TIKI_PORT must be a number.") from exc
-    return Settings(host=env["TIKI_HOST"], port=port, key=env["TIKI_KEY"],
-                    password=env["TIKI_PASSWORD"], site_id=env.get("TIKI_SITE_ID") or "tiki")
+    return Settings(url=env["TIKI_URL"].rstrip("/"), api_key=env["TIKI_API_KEY"],
+                    model=env.get("TIKI_MODEL") or DEFAULT_MODEL)
 
 
 def save(settings: Settings) -> Path:
@@ -87,8 +81,7 @@ def save(settings: Settings) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     os.chmod(d, 0o700)
     path = d / CREDENTIALS_FILE
-    body = (f"TIKI_HOST={settings.host}\nTIKI_PORT={settings.port}\n"
-            f"TIKI_KEY={settings.key}\nTIKI_PASSWORD={settings.password}\nTIKI_SITE_ID={settings.site_id}\n")
+    body = f"TIKI_URL={settings.url}\nTIKI_API_KEY={settings.api_key}\nTIKI_MODEL={settings.model}\n"
     tmp = path.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:

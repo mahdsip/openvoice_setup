@@ -1,104 +1,75 @@
-"""One question to OpenVoiceOS through HiveMind, and the spoken answers back.
+"""Questions to the familIA assistant through Open WebUI's OpenAI-compatible API.
 
-The utterance goes to OVOS exactly as a voice satellite would send it
-(`recognizer_loop:utterance`), so it runs the same intent pipeline as the
-microphone: OVOS skills first, then the familIA persona (RAG + home MCP
-tools). Every `speak` addressed to this client is an answer line. A question
-is finished when OVOS reports it handled, when no skill matched, or after a
-short silence following the last answer.
+Open WebUI forwards each chat to the familIA proxy on the OVOS Pi, which asks
+the familIA backend (documents, conversations) and runs the home MCP tools,
+so answers are the same as in the Open WebUI chat. Standard library only.
 """
 from __future__ import annotations
 
-import queue
-import threading
-import time
-from typing import Callable, Iterator
+import json
+import urllib.error
+import urllib.request
 
 from .config import Settings
 
-DONE_TYPES = ("ovos.utterance.handled", "complete_intent_failure")
-CONNECT_TIMEOUT_S = 15
-FIRST_ANSWER_TIMEOUT_S = 120   # familIA with tools can take a while
-QUIET_AFTER_ANSWER_S = 4       # no more speech after this -> done
+TIMEOUT_S = 150          # familIA with several tool rounds can take a while
+MAX_HISTORY = 10         # previous messages sent with each question
 
 
 class TikiError(Exception):
     pass
 
 
+def _request(settings: Settings, method: str, path: str, body: dict | None = None,
+             timeout: float = TIMEOUT_S, opener=urllib.request.urlopen) -> dict:
+    req = urllib.request.Request(
+        settings.url + path, method=method,
+        data=json.dumps(body).encode("utf-8") if body is not None else None,
+        headers={"Authorization": f"Bearer {settings.api_key}", "Content-Type": "application/json",
+                 "Accept": "application/json", "User-Agent": "tiki"})
+    try:
+        with opener(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise TikiError("Open WebUI rejected the API key: create a new one and run 'tiki setup'.") from exc
+        detail = ""
+        try:
+            detail = json.loads(exc.read().decode("utf-8")).get("detail", "")
+        except Exception:
+            pass
+        raise TikiError(f"Open WebUI returned HTTP {exc.code}{': ' + str(detail) if detail else ''}.") from exc
+    except urllib.error.URLError as exc:
+        raise TikiError(f"Cannot reach Open WebUI at {settings.url} ({exc.reason}). "
+                        "Outside home, is Tailscale connected?") from exc
+    except TimeoutError as exc:
+        raise TikiError(f"No answer after {timeout:.0f} s.") from exc
+    except ValueError as exc:
+        raise TikiError("Open WebUI returned something that is not JSON.") from exc
+
+
 class Session:
-    """A connected HiveMind client. `factory` builds the bus client (tests inject a fake)."""
+    """A conversation: keeps the recent turns so follow-up questions have context."""
 
-    def __init__(self, settings: Settings, factory: Callable[..., object] | None = None):
+    def __init__(self, settings: Settings, opener=urllib.request.urlopen):
         self.settings = settings
-        self._events: queue.Queue = queue.Queue()
-        self._factory = factory or _default_factory
-        self.node = None
+        self.history: list[dict[str, str]] = []
+        self._opener = opener
 
-    def connect(self, timeout: float = CONNECT_TIMEOUT_S) -> None:
-        s = self.settings
-        self.node = self._factory(key=s.key, password=s.password, host=s.url, port=s.port, useragent="tiki")
-        for msg_type in ("speak", *DONE_TYPES):
-            self.node.on_mycroft(msg_type, lambda m, t=msg_type: self._events.put((t, m)))
-        errors: list[BaseException] = []
+    def models(self) -> list[str]:
+        data = _request(self.settings, "GET", "/api/models", timeout=20, opener=self._opener)
+        return [m.get("id", "") for m in data.get("data", []) if isinstance(m, dict)]
 
-        def run():
-            try:
-                self.node.connect(site_id=s.site_id)
-            except BaseException as exc:  # reported below
-                errors.append(exc)
-
-        worker = threading.Thread(target=run, daemon=True)
-        worker.start()
-        worker.join(timeout)
-        if worker.is_alive():
-            raise TikiError(f"No answer from HiveMind at {s.url}:{s.port} after {timeout:.0f} s "
-                            "(wrong key or password, or the server is down).")
-        if errors:
-            raise TikiError(f"Cannot connect to HiveMind at {s.url}:{s.port}: {errors[0]}")
-
-    def ask(self, text: str, first_timeout: float = FIRST_ANSWER_TIMEOUT_S,
-            quiet: float = QUIET_AFTER_ANSWER_S) -> Iterator[str]:
-        """Send one utterance and yield each spoken answer as it arrives."""
-        from ovos_bus_client.message import Message
-
-        while not self._events.empty():  # leftovers of a previous question
-            self._events.get_nowait()
-        self.node.emit_mycroft(Message("recognizer_loop:utterance",
-                                       {"utterances": [text], "lang": "es-ES"},
-                                       {"destination": "skills", "source": "tiki"}))
-        answered = False
-        deadline = time.monotonic() + first_timeout
-        while True:
-            wait = quiet if answered else max(0.0, deadline - time.monotonic())
-            try:
-                msg_type, message = self._events.get(timeout=wait)
-            except queue.Empty:
-                if not answered:
-                    raise TikiError(f"No answer after {first_timeout:.0f} s.")
-                return
-            if msg_type == "speak":
-                utterance = (message.data or {}).get("utterance", "").strip()
-                if utterance:
-                    answered = True
-                    yield utterance
-            elif msg_type in DONE_TYPES:
-                # OVOS may report "handled" just before the last speak arrives.
-                quiet = min(quiet, 1.0)
-                if not answered and msg_type == "complete_intent_failure":
-                    yield "(OVOS no ha sabido responder a eso)"
-                    return
-                answered = True
-
-    def close(self) -> None:
-        if self.node is not None:
-            try:
-                self.node.close()
-            except Exception:
-                pass
-
-
-def _default_factory(**kwargs):
-    from hivemind_bus_client import HiveMessageBusClient
-
-    return HiveMessageBusClient(**kwargs)
+    def ask(self, text: str) -> str:
+        messages = self.history[-MAX_HISTORY:] + [{"role": "user", "content": text}]
+        data = _request(self.settings, "POST", "/api/chat/completions",
+                        {"model": self.settings.model, "messages": messages, "stream": False},
+                        opener=self._opener)
+        try:
+            answer = (data["choices"][0]["message"]["content"] or "").strip()
+        except (KeyError, IndexError, TypeError) as exc:
+            raise TikiError("Open WebUI returned an answer tiki does not understand.") from exc
+        if not answer:
+            raise TikiError("familIA returned an empty answer.")
+        self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": answer}]
+        return answer

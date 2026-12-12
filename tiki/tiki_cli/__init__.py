@@ -1,2 +1,2 @@
-"""tiki: terminal client for the home OpenVoiceOS assistant (HiveMind)."""
+"""tiki: terminal client for the familIA assistant (Open WebUI API)."""
 __version__ = "0.1.0"

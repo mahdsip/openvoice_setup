@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# tiki — talk to the home OpenVoiceOS assistant from a terminal (through HiveMind).
+# tiki — talk to the familIA assistant from a terminal (through Open WebUI).
 #
 # Uso:
 #   tiki                         # conversación interactiva
 #   tiki "¿qué hice ayer?"       # una pregunta y sale
-#   tiki setup                   # guarda servidor, clave y contraseña de HiveMind
-#   tiki doctor                  # comprueba configuración, red y conexión
+#   tiki setup                   # guarda la dirección de Open WebUI y la clave de API
+#   tiki doctor                  # comprueba configuración, conexión y modelo
 set -euo pipefail
 
 # readlink -f: funciona también a través de un enlace (p. ej. ~/.local/bin/tiki)

@@ -87,23 +87,22 @@ flowchart TD
 ```
 
 ## tiki: talk to the assistant from a terminal
-`tiki/` is a small command-line client that sends what you type to OVOS through HiveMind, exactly as a voice
-satellite would, and prints what OVOS says back: OVOS skills first, then the familIA persona (documents,
-conversations and home MCP tools). Built like `myagent` in the `llm` repo: shell entry point, a `tiki_cli`
-package, a local `.venv`, private settings outside git (`~/.config/tiki/credentials.env`, 600).
+`tiki/` is a small command-line client for the familIA assistant. It uses Open WebUI's OpenAI-compatible API
+(`/api/chat/completions`, model `familia`), so answers are the same as in the Open WebUI chat: documents,
+conversations and the home MCP tools, through the familIA proxy on this Pi. OVOS skills (radio, playback on the
+speaker) are not involved. Built like `myagent` in the `llm` repo: shell entry point, a `tiki_cli` package, a
+local `.venv`, private settings outside git (`~/.config/tiki/credentials.env`, 600).
 
 ```bash
 cd tiki
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # pinned like requirements/hivemind.txt
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ln -sfn "$PWD/tiki" ~/.local/bin/tiki
-# on the OVOS Pi, as the HiveMind user: create a client and note its access key and password
-~/.venvs/hivemind/bin/hivemind-core add-client --name tiki-<host>
-tiki setup      # host, port, access key and password (hidden)
-tiki doctor     # config, permissions, network, handshake
-tiki            # interactive; or: tiki "¿qué tengo mañana?"
+# Open WebUI → Settings → Account → API keys (an admin may have to enable API keys first)
+tiki setup      # Open WebUI address (e.g. the Tailscale HTTPS name), API key (hidden), model
+tiki doctor     # config, permissions, connection, model
+tiki            # interactive, keeps the last turns; or: tiki "¿qué tengo mañana?"
 ```
-HiveMind listens on the LAN only (`BIND_IP`), so tiki works from home; outside, publish port 5678 inside a
-VPN first. Tests: `.venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest tiki/tests`.
+Tests: `.venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest tiki/tests`.
 
 ## What is customised
 
